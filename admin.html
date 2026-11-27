@@ -51,7 +51,10 @@ $('#yr').textContent = new Date().getFullYear();
 $('#ham').onclick = () => document.body.classList.add('navopen');
 $('#scrim').onclick = () => document.body.classList.remove('navopen');
 function setNav(html) {
+  // Tombol kembali ke Portal PERSAGI Sulsel (SSO) — selalu tampil paling bawah menu
+  if (html && CFG.PORTAL_URL) html += `<div class="lbl">Portal</div><button id="nvPortal">🏠 Kembali ke Portal</button>`;
   $('#nav').innerHTML = html;
+  const np = $('#nvPortal'); if (np) np.onclick = () => { location.href = CFG.PORTAL_URL; };
   $('#ham').style.display = html ? '' : 'none';
   $$('#nav button').forEach(b => b.addEventListener('click', () => document.body.classList.remove('navopen')));
 }
@@ -99,7 +102,7 @@ async function viewList() {
   $('#nvOut').onclick = () => $('#out').click();
   app.innerHTML = `<div class="bar"><h2>Kegiatan</h2>
       <div class="row" style="margin:0"><button class="btn primary" id="baru">+ Kegiatan Baru</button>
-      <button class="btn ghost sm" id="out">Keluar</button></div></div>
+      ${CFG.PORTAL_URL ? `<a class="btn ghost sm" href="${CFG.PORTAL_URL}">🏠 Portal</a>` : ''}<button class="btn ghost sm" id="out">Keluar</button></div></div>
     ${LIST.length ? '' : '<div class="card center muted">Belum ada kegiatan. Klik “+ Kegiatan Baru”.</div>'}
     <div class="grid">${LIST.map(k => `
       <div class="card kcard" data-id="${k.id}">
