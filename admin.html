@@ -114,7 +114,7 @@ function formHtml(k) {
     <label>Nama kegiatan <span class="req">*</span><input name="nama" required value="${esc(k.nama)}" placeholder="mis. Bincang Asik Gizi (BIZIG) series-1"></label>
     <label>Tema <small>(opsional — bila kosong, baris “Dengan Tema” tidak dicetak)</small><input name="tema" value="${esc(k.tema)}" placeholder="mis. Winning The Case: Strategi Unggul dalam Analisis dan Presentasi Studi Kasus Gizi"></label>
     <div class="two"><label>Tanggal kegiatan<input type="date" name="tanggal" value="${esc(String(k.tanggal || '').slice(0, 10))}"></label>
-      <label>Waktu<input name="waktu" value="${esc(k.waktu)}" placeholder="08.00 – 12.00 WITA"></label></div>
+      <div><div class="lbl">Waktu</div>${waktuHtml(k.waktu)}</div></div>
     <div class="two"><label>JPL <small>(opsional)</small><input type="number" name="jpl" min="0" step="0.5" value="${esc(k.jpl)}" placeholder="kosongkan bila tanpa JPL"></label>
       <label>Tanggal sertifikat <small>(opsional)</small><input type="date" name="tgl_sertifikat" value="${esc(String(k.tgl_sertifikat || '').slice(0, 10))}"></label></div>
     <p class="hint">Tanggal sertifikat dipakai pada baris “${esc(CFG.KOTA || 'Makassar')}, …”. Bila kosong, mengikuti tanggal kegiatan.</p>
@@ -130,6 +130,37 @@ function formHtml(k) {
       ${k.id ? '<button type="button" class="btn danger ghost" id="hapusK">Hapus kegiatan</button>' : ''}</div></form>`;
 }
 
+/* ---------- isian jam kegiatan: "08.00 – 12.00 WITA" ---------- */
+function parseWaktu(w) {
+  const m = String(w || '').match(/(\d{1,2})[.:](\d{2})(?:\s*[–-]\s*(?:(\d{1,2})[.:](\d{2})|(selesai)))?\s*(WITA|WIB|WIT)?/i);
+  if (!m) return { mulai: '08:00', selesai: '12:00', sd: false, zona: 'WITA' };
+  const p2 = x => String(x).padStart(2, '0');
+  return { mulai: p2(m[1]) + ':' + m[2], selesai: m[3] ? p2(m[3]) + ':' + m[4] : '12:00', sd: !!m[5], zona: (m[6] || 'WITA').toUpperCase() };
+}
+function waktuHtml(w) {
+  const t = parseWaktu(w);
+  return `<div class="waktu" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px">
+    <input type="time" id="wMulai" value="${t.mulai}" style="width:auto;margin:0">
+    <span>–</span>
+    <input type="time" id="wSelesai" value="${t.selesai}" style="width:auto;margin:0" ${t.sd ? 'disabled' : ''}>
+    <select id="wZona" style="width:auto;margin:0">${['WITA', 'WIB', 'WIT'].map(z => `<option ${z === t.zona ? 'selected' : ''}>${z}</option>`).join('')}</select>
+    <label class="cek" style="margin:0"><input type="checkbox" id="wSd" ${t.sd ? 'checked' : ''}>s.d. selesai</label></div>`;
+}
+function waktuValue() {
+  const f = x => x ? x.replace(':', '.') : '';
+  const mulai = f($('#wMulai').value);
+  if (!mulai) return '';
+  const akhir = $('#wSd').checked ? 'selesai' : f($('#wSelesai').value);
+  return mulai + (akhir ? ' – ' + akhir : '') + ' ' + $('#wZona').value;
+}
+/* ---------- nomor sertifikat ---------- */
+function romawi(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][n] || ''; }
+function nomorFormat() {
+  const t = String(CUR.tgl_sertifikat || CUR.tanggal || '').match(/^(\d{4})-(\d{2})/);
+  const d = new Date(), thn = t ? t[1] : d.getFullYear(), bln = romawi(t ? +t[2] : d.getMonth() + 1);
+  return (CFG.NOMOR_FORMAT || '{no}/DPD-PERSAGI-SULSEL/{bln}/{thn}').replace('{bln}', bln).replace('{thn}', thn);
+}
+
 const ASPEK_BAWAAN = ['Kesesuaian materi dengan kebutuhan', 'Penyampaian narasumber', 'Ketepatan waktu pelaksanaan',
   'Tempat / platform kegiatan', 'Pelayanan panitia', 'Kepuasan secara keseluruhan'];
 function opsiOf(k) {
@@ -140,9 +171,11 @@ function opsiOf(k) {
 function bindForm(k) {
   const f = $('#kf');
   f.status.value = (k && k.status) || 'buka';
+  $('#wSd').onchange = e => $('#wSelesai').disabled = e.target.checked;
   f.onsubmit = async e => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(f));
+    d.waktu = waktuValue();
     if (k) d.id = k.id;
     d.opsi = Object.assign(opsiOf(k), { evaluasi: $('#opEval').checked, email_otomatis: $('#opMail').checked });
     await run('Menyimpan…', async () => { const r = await A('saveKegiatan', { data: d }); await reloadList(); toast('Tersimpan ✓', 'ok'); viewDetail(r.id, 'info'); });
@@ -617,7 +650,10 @@ async function pSert(kel) {
         <label>${isCustom ? 'Ganti file desain' : 'File desain (JPG/PNG)'}<input type="file" id="tf" accept="image/jpeg,image/png"></label>
         <p class="hint">Desain sudah lengkap logo, judul, tanda tangan & stempel, dengan bagian tengah dikosongkan.</p></div>
       <label>Nomor sertifikat ${K.label.toLowerCase()} <small>(satu nomor untuk semua ${K.label.toLowerCase()} di kegiatan ini)</small>
-        <input id="nomor" value="${esc(GC.nomor)}" placeholder="mis. 018/DPD-PERSAGI-SULSEL/IX/2026"></label>
+        <input id="nomor" value="${esc(GC.nomor)}" placeholder="${esc(nomorFormat().replace('{no}', '018'))}"></label>
+      <div id="nomorWarn" class="saran ${GC.nomor ? 'hidden' : ''}" style="margin-top:-6px;border-left-color:var(--merah);background:#fdf3f2">
+        ⚠️ <b>Nomor sertifikat belum diisi</b> — baris “Nomor :” tidak akan tercetak.
+        <button type="button" class="btn sm" id="nomorIsi" style="margin-left:6px">Isi format: ${esc(nomorFormat().replace('{no}', '___'))}</button></div>
       <div class="two">
         <label>JPL khusus ${K.label.toLowerCase()} <small>(opsional)</small><input id="jpl" type="number" min="0" step="0.5" value="${esc(GC.jpl)}" placeholder="${CUR.jpl ? 'ikut JPL kegiatan: ' + esc(CUR.jpl) : 'tanpa JPL'}"></label>
         <label>Peran bawaan <small>(bila peran perorangan kosong)</small><input id="peranDef" value="${esc(GC.peran)}" placeholder="${esc(K.peran || 'mis. PENERIMA PENGHARGAAN')}"></label></div>
@@ -661,8 +697,20 @@ async function pSert(kel) {
     sched();
   });
   ['#nomor', '#jpl', '#peranDef', '#contoh'].forEach(s => $(s).oninput = sched);
+  $('#nomor').addEventListener('input', () => $('#nomorWarn').classList.toggle('hidden', !!$('#nomor').value.trim()));
+  $('#nomorIsi').onclick = () => {
+    const v = nomorFormat(), i = v.indexOf('{no}');
+    const el = $('#nomor'); el.value = v.replace('{no}', '___');
+    el.focus(); el.setSelectionRange(i, i + 3);
+    $('#nomorWarn').classList.add('hidden'); sched();
+    toast('Ketik nomor urut untuk mengganti ___', 'ok');
+  };
   if ($('#cps')) $('#cps').onclick = () => copyText(linkSert(CUR.id));
-  if ($('#sa')) $('#sa').onchange = e => simpan({ sertifikat: e.target.checked ? 'aktif' : 'nonaktif' }, () => pSert(kel));
+  if ($('#sa')) $('#sa').onchange = e => {
+    const v = $('#nomor').value.trim();
+    if (e.target.checked && (!v || v.includes('___')) && !confirm('Nomor sertifikat peserta belum diisi lengkap. Tetap aktifkan sertifikat tanpa nomor?')) { e.target.checked = false; return; }
+    simpan({ sertifikat: e.target.checked ? 'aktif' : 'nonaktif' }, () => pSert(kel));
+  };
   $('#dsn').onchange = async e => {
     const v = e.target.value;
     if (v === 'custom') { $('#upl').classList.remove('hidden'); return; }
@@ -679,7 +727,10 @@ async function pSert(kel) {
       toast('Desain terunggah — klik Simpan Pengaturan', 'ok');
     });
   };
-  $('#sv').onclick = () => simpan(null, () => pSert(kel));
+  $('#sv').onclick = () => {
+    if ($('#nomor').value.includes('___')) { $('#nomor').focus(); return toast('Ganti ___ dengan nomor urut sertifikat', 'err'); }
+    simpan(null, () => pSert(kel));
+  };
   $('#rst').onclick = () => { if (confirm('Kembalikan posisi & teks ke bawaan?')) { GC.layout = layoutDefault(kel); const t = GC.tpl, n = $('#nomor').value, j = $('#jpl').value, pr = $('#peranDef').value; pSertRefresh(t, n, j, pr); } };
   function pSertRefresh(t, n, j, pr) {
     const keep = GC;

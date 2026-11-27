@@ -8,6 +8,13 @@ window.APP_CONFIG = {
   ORG_SUB: 'Persatuan Ahli Gizi Indonesia',
   KOTA: 'Makassar',
 
+  // Format nomor sertifikat: {no} = nomor urut, {bln} = bulan Romawi, {thn} = tahun (dari tanggal sertifikat)
+  NOMOR_FORMAT: '{no}/DPD-PERSAGI-SULSEL/{bln}/{thn}',
+
+  // Pilihan jabatan/profesi di form peserta (pilihan "Lainnya" otomatis ditambahkan)
+  JABATAN: ['Nutrisionis', 'Dietisien', 'Tenaga Pelaksana Gizi (TPG)', 'Kepala Instalasi Gizi', 'Pengelola Program Gizi',
+            'Dosen', 'Guru', 'Mahasiswa', 'Tenaga Kesehatan Lainnya', 'Pengurus PERSAGI'],
+
   // Logo: simpan file logo.png di repo yang sama (boleh dikosongkan)
   LOGO: 'logo.png'
 };

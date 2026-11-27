@@ -37,6 +37,7 @@ const RID = (qs.get('r') || '').trim();
 const TOK = (qs.get('t') || '').trim();
 let KEG = null, MATERI = [], NARA = [], pane, TAB = 'hadir';
 let F = null;                       // isian form bertahap
+const JAB = CFG.JABATAN || ['Nutrisionis', 'Dietisien', 'Dosen', 'Mahasiswa'];
 
 initHeader();
 $('#foot').textContent = '© ' + new Date().getFullYear() + ' ' + (CFG.ORG_NAME || '');
@@ -160,17 +161,28 @@ function stepIdentitas() {
       <input name="nama" required maxlength="150" value="${esc(d.nama)}" placeholder="Sesuai yang akan tertulis di sertifikat"></label>
     <label>Instansi / Asal <span class="req">*</span>
       <input name="instansi" required maxlength="200" value="${esc(d.instansi)}" placeholder="mis. Puskesmas ..., RSUD ..., DPC PERSAGI ..."></label>
-    <label>Jabatan / Profesi
-      <input name="jabatan" maxlength="120" value="${esc(d.jabatan)}" placeholder="mis. Nutrisionis, Dietisien, Dosen"></label>
+    <label>Jabatan / Profesi <span class="req">*</span>
+      <select id="jbSel" required><option value="" disabled ${d.jabatan ? '' : 'selected'}>— pilih jabatan / profesi —</option>
+        ${JAB.map(j => `<option ${j === d.jabatan ? 'selected' : ''}>${esc(j)}</option>`).join('')}
+        <option value="__lain" ${d.jabatan && !JAB.includes(d.jabatan) ? 'selected' : ''}>Lainnya (tulis sendiri)…</option></select>
+      <input id="jbLain" maxlength="120" class="${d.jabatan && !JAB.includes(d.jabatan) ? '' : 'hidden'}" value="${esc(d.jabatan && !JAB.includes(d.jabatan) ? d.jabatan : '')}" placeholder="Tulis jabatan / profesi Anda"></label>
     <div class="two"><label>No. HP / WhatsApp <span class="req">*</span>
       <input name="hp" type="tel" inputmode="numeric" required value="${esc(d.hp)}" placeholder="08xxxxxxxxxx"></label>
     <label>Email <span class="req">*</span>
       <input name="email" type="email" required value="${esc(d.email)}" placeholder="nama@gmail.com"></label></div>
     <p class="hint">📧 Sertifikat dan link materi akan dikirim ke email ini. Pastikan alamatnya benar.</p>
     <button class="btn primary block" type="submit">Lanjut →</button></form>`;
+  $('#jbSel').onchange = e => {
+    const lain = e.target.value === '__lain';
+    $('#jbLain').classList.toggle('hidden', !lain); $('#jbLain').required = lain;
+    if (lain) $('#jbLain').focus();
+  };
+  $('#jbLain').required = $('#jbSel').value === '__lain';
   $('#f').onsubmit = e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
+    fd.jabatan = $('#jbSel').value === '__lain' ? $('#jbLain').value.trim() : $('#jbSel').value;
+    if (!fd.jabatan) return toast('Pilih jabatan / profesi', 'err');
     if (fd.hp.replace(/\D/g, '').length < 9) return toast('Nomor HP/WA belum benar', 'err');
     F.data = Object.assign(F.data, fd);
     F.step++; paneHadir(); window.scrollTo({ top: 0, behavior: 'smooth' });
