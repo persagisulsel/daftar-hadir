@@ -117,7 +117,9 @@ function hadir_(b) {
     const email = clean_(d.email, 120).toLowerCase();
     if (!nama) return { ok: false, msg: 'Nama wajib diisi' };
     if (hp.length < 9) return { ok: false, msg: 'Nomor HP/WA tidak valid' };
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, msg: 'Alamat email tidak valid' };
+    const perluEmail = k.sertifikat === 'aktif' || op.email_otomatis;   // rapat tanpa sertifikat: email opsional
+    if ((perluEmail || email) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      return { ok: false, msg: perluEmail ? 'Alamat email tidak valid' : 'Format email tidak valid (atau kosongkan saja)' };
 
     const ada = findHadir_(k.id, hp);
     if (ada) return { ok: true, duplikat: true, nama: ada.nama, waktu: ada.waktu, token: ada.token, email: ada.email,

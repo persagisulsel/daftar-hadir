@@ -132,6 +132,7 @@ function formHtml(k) {
     <fieldset style="margin-bottom:12px"><legend>Pengaturan peserta</legend>
       <label class="cek"><input type="checkbox" id="opEval" ${opsiOf(k).evaluasi ? 'checked' : ''}>Evaluasi kegiatan <b>wajib</b> diisi sebelum tanda tangan <small>(matikan untuk rapat)</small></label>
       <label class="cek"><input type="checkbox" id="opMail" ${opsiOf(k).email_otomatis ? 'checked' : ''}>Kirim sertifikat & link materi ke email peserta <b>otomatis</b> saat submit <small>(bila sertifikat peserta aktif)</small></label>
+      <p class="hint" style="margin:4px 0 0">💡 <b>Rapat tanpa sertifikat:</b> hapus centang <i>Aktifkan sertifikat</i>, <i>Evaluasi wajib</i>, dan <i>Kirim email otomatis</i> → peserta cukup isi identitas + tanda tangan, email tidak wajib.</p>
     </fieldset>
     <div class="row"><button class="btn primary">Simpan</button>
       ${k.id ? '<button type="button" class="btn danger ghost" id="hapusK">Hapus kegiatan</button>' : ''}</div></form>`;

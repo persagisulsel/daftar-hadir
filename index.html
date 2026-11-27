@@ -57,6 +57,8 @@ function viewKode() {
 const rec = () => getLS('hadir_' + KID);
 const sudahHadir = () => !!rec();
 const OP = () => KEG.opsi || { evaluasi: false, aspek: [], nilai_narasumber: false };
+/* email wajib bila sertifikat aktif atau akan dikirim lewat email; untuk rapat tanpa sertifikat → opsional */
+const perluEmail = () => !!KEG.sertifikat || OP().email_otomatis !== false;
 
 /* ---------- Link pribadi narasumber / penerima penghargaan ---------- */
 async function viewPenerima() {
@@ -168,9 +170,9 @@ function stepIdentitas() {
       <input id="jbLain" maxlength="120" class="${d.jabatan && !JAB.includes(d.jabatan) ? '' : 'hidden'}" value="${esc(d.jabatan && !JAB.includes(d.jabatan) ? d.jabatan : '')}" placeholder="Tulis jabatan / profesi Anda"></label>
     <div class="two"><label>No. HP / WhatsApp <span class="req">*</span>
       <input name="hp" type="tel" inputmode="numeric" required value="${esc(d.hp)}" placeholder="08xxxxxxxxxx"></label>
-    <label>Email <span class="req">*</span>
-      <input name="email" type="email" required value="${esc(d.email)}" placeholder="nama@gmail.com"></label></div>
-    <p class="hint">📧 Sertifikat dan link materi akan dikirim ke email ini. Pastikan alamatnya benar.</p>
+    <label>Email ${perluEmail() ? '<span class="req">*</span>' : '<small>(opsional)</small>'}
+      <input name="email" type="email" ${perluEmail() ? 'required' : ''} value="${esc(d.email)}" placeholder="nama@gmail.com"></label></div>
+    ${perluEmail() ? '<p class="hint">📧 Sertifikat dan link materi akan dikirim ke email ini. Pastikan alamatnya benar.</p>' : ''}
     <button class="btn primary block" type="submit">Lanjut →</button></form>`;
   $('#jbSel').onchange = e => {
     const lain = e.target.value === '__lain';
@@ -184,6 +186,7 @@ function stepIdentitas() {
     fd.jabatan = $('#jbSel').value === '__lain' ? $('#jbLain').value.trim() : $('#jbSel').value;
     if (!fd.jabatan) return toast('Pilih jabatan / profesi', 'err');
     if (fd.hp.replace(/\D/g, '').length < 9) return toast('Nomor HP/WA belum benar', 'err');
+    fd.email = (fd.email || '').trim();
     F.data = Object.assign(F.data, fd);
     F.step++; paneHadir(); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -231,7 +234,7 @@ function stepTtd() {
         <tr><td class="muted" style="width:110px">Nama</td><td><b>${esc(d.nama)}</b></td></tr>
         <tr><td class="muted">Instansi</td><td>${esc(d.instansi)}</td></tr>
         <tr><td class="muted">No. HP</td><td>${esc(d.hp)}</td></tr>
-        <tr><td class="muted">Email</td><td>${esc(d.email)}</td></tr></table>
+        ${d.email ? `<tr><td class="muted">Email</td><td>${esc(d.email)}</td></tr>` : ''}</table>
       <div class="lbl">Tanda tangan <span class="req">*</span></div>
       <div class="sig"><canvas id="sig"></canvas><span class="sig-hint" id="sigHint">✍️ Tanda tangan di sini</span>
         <button type="button" class="btn sm ghost" id="sigClear">Hapus</button></div>
@@ -261,12 +264,14 @@ function paneSukses(r) {
     ? `📧 Sertifikat & link materi sudah dikirim ke <b>${esc(r.email)}</b>.<br><small>Tidak ada di Kotak Masuk? Cek folder Spam / Promosi.</small>`
     : KEG.sertifikat
       ? 'Sertifikat Anda sudah bisa diunduh di bawah ini.'
-      : `📧 Sertifikat & link materi akan dikirim ke <b>${esc(r.email || 'email Anda')}</b> setelah dibuka panitia.`;
+      : perluEmail() && r.email
+        ? `📧 Sertifikat & link materi akan dikirim ke <b>${esc(r.email)}</b> setelah dibuka panitia.`
+        : '';
   pane.innerHTML = `<div class="card center success">
     <div class="check">✓</div>
     <h2>${r.dup ? 'Anda sudah tercatat hadir' : 'Terima kasih!'}</h2>
     <p><b>${esc(r.nama)}</b>${r.waktu ? `<br><span class="muted">tercatat hadir pada ${esc(fmtWaktu(r.waktu))}</span>` : ''}</p>
-    <p class="saran" style="text-align:left">${info}</p>
+    ${info ? `<p class="saran" style="text-align:left">${info}</p>` : '<p class="muted">Kehadiran Anda sudah tercatat.</p>'}
     <div class="row">
       ${MATERI.length ? '<button class="btn" id="toMat">📚 Lihat Materi</button>' : ''}
       ${KEG.sertifikat ? '<button class="btn primary" id="toSert">🎓 Ambil Sertifikat</button>' : ''}
