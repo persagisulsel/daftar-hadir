@@ -241,6 +241,7 @@ function delKeg_(b) {
   delRows_('Hadir', 2, k.id);
   delRows_('Materi', 2, k.id);
   delRows_('Penerima', 2, k.id);
+  delRows_('Evaluasi', 2, k.id);
   sheet_('Kegiatan').deleteRow(k._row);
   return { ok: true };
 }

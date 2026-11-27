@@ -122,6 +122,13 @@ function formHtml(k) {
     <label>Penyelenggara <small>(tercetak di sertifikat)</small><input name="penyelenggara" value="${esc(k.id ? k.penyelenggara : 'DPD PERSAGI Sulsel')}"></label>
     <label>Keterangan singkat<textarea name="deskripsi" rows="2" placeholder="opsional — tampil di halaman peserta">${esc(k.deskripsi)}</textarea></label>
     <label>Status daftar hadir<select name="status"><option value="buka">Dibuka</option><option value="tutup">Ditutup</option></select></label>
+    <fieldset style="margin-bottom:12px"><legend>Sertifikat peserta</legend>
+      <label class="cek"><input type="checkbox" id="opCert" ${!k.id || k.sertifikat === 'aktif' ? 'checked' : ''}><b>Aktifkan sertifikat peserta</b> — begitu peserta selesai mengisi, sertifikat langsung bisa diunduh & dikirim ke emailnya</label>
+      <label>Nomor sertifikat peserta <small>(satu nomor untuk semua peserta)</small>
+        <div class="inline" style="margin-top:5px"><input id="opNomor" value="${esc(nomorPesertaOf(k))}" placeholder="mis. 021/DPD-PERSAGI-SULSEL/XI/2026" style="margin:0">
+        <button type="button" class="btn" id="opNomorIsi" title="Isi format nomor otomatis">Isi format</button></div></label>
+      <p class="hint" style="margin-top:-6px">Desain & tata letak sertifikat bisa diubah nanti di menu 🎓 Sertifikat (bawaan: Sertifikat PERSAGI Sulsel).</p>
+    </fieldset>
     <fieldset style="margin-bottom:12px"><legend>Pengaturan peserta</legend>
       <label class="cek"><input type="checkbox" id="opEval" ${opsiOf(k).evaluasi ? 'checked' : ''}>Evaluasi kegiatan <b>wajib</b> diisi sebelum tanda tangan <small>(matikan untuk rapat)</small></label>
       <label class="cek"><input type="checkbox" id="opMail" ${opsiOf(k).email_otomatis ? 'checked' : ''}>Kirim sertifikat & link materi ke email peserta <b>otomatis</b> saat submit <small>(bila sertifikat peserta aktif)</small></label>
@@ -155,8 +162,12 @@ function waktuValue() {
 }
 /* ---------- nomor sertifikat ---------- */
 function romawi(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][n] || ''; }
-function nomorFormat() {
-  const t = String(CUR.tgl_sertifikat || CUR.tanggal || '').match(/^(\d{4})-(\d{2})/);
+function nomorPesertaOf(k) {
+  const g = ((k && k.cert_config) || {}).peserta || {};
+  return g.nomor || (k && k.nomor_sertifikat) || '';
+}
+function nomorFormat(tgl) {
+  const t = String(tgl || (CUR && (CUR.tgl_sertifikat || CUR.tanggal)) || '').match(/^(\d{4})-(\d{2})/);
   const d = new Date(), thn = t ? t[1] : d.getFullYear(), bln = romawi(t ? +t[2] : d.getMonth() + 1);
   return (CFG.NOMOR_FORMAT || '{no}/DPD-PERSAGI-SULSEL/{bln}/{thn}').replace('{bln}', bln).replace('{thn}', thn);
 }
@@ -172,12 +183,25 @@ function bindForm(k) {
   const f = $('#kf');
   f.status.value = (k && k.status) || 'buka';
   $('#wSd').onchange = e => $('#wSelesai').disabled = e.target.checked;
+  $('#opNomorIsi').onclick = () => {
+    const v = nomorFormat(f.tgl_sertifikat.value || f.tanggal.value), i = v.indexOf('{no}');
+    const el = $('#opNomor'); el.value = v.replace('{no}', '___');
+    el.focus(); el.setSelectionRange(i, i + 3);
+    toast('Ketik nomor urut untuk mengganti ___', 'ok');
+  };
   f.onsubmit = async e => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(f));
     d.waktu = waktuValue();
     if (k) d.id = k.id;
     d.opsi = Object.assign(opsiOf(k), { evaluasi: $('#opEval').checked, email_otomatis: $('#opMail').checked });
+    const nomor = $('#opNomor').value.trim();
+    if (nomor.includes('___')) { $('#opNomor').focus(); return toast('Ganti ___ dengan nomor urut sertifikat', 'err'); }
+    if ($('#opCert').checked && !nomor && !confirm('Nomor sertifikat peserta belum diisi. Simpan tanpa nomor? (bisa diisi nanti)')) return;
+    d.sertifikat = $('#opCert').checked ? 'aktif' : 'nonaktif';
+    const cc = Object.assign({}, (k && k.cert_config) || {});
+    cc.peserta = Object.assign({}, cc.peserta || {}, { nomor });
+    d.cert_config = cc;
     await run('Menyimpan…', async () => { const r = await A('saveKegiatan', { data: d }); await reloadList(); toast('Tersimpan ✓', 'ok'); viewDetail(r.id, 'info'); });
   };
   if (k && $('#hapusK')) $('#hapusK').onclick = async () => {
@@ -638,7 +662,7 @@ async function pSert(kel) {
     <div class="subtabs">${Object.entries(KELOMPOK).map(([k, v]) => `<button data-g="${k}" class="${k === kel ? 'on' : ''}">${v.ikon} Sertifikat ${v.label}</button>`).join('')}</div>
     ${kel === 'peserta' ? `<div class="card"><div class="bar"><h3>Sertifikat peserta (opsional)</h3>
         <label class="switch"><input type="checkbox" id="sa" ${aktif ? 'checked' : ''}>${aktif ? 'Aktif' : 'Nonaktif'}</label></div>
-        <p class="muted" style="margin:0">Bila aktif, peserta yang sudah mengisi daftar hadir bisa mengunduh sertifikatnya sendiri dengan memasukkan No. HP.</p>
+        <p class="muted" style="margin:0">Bila aktif, begitu peserta selesai mengisi daftar hadir, sertifikat langsung bisa diunduh di layar dan otomatis dikirim ke email peserta. Link di bawah hanya cadangan (tidak wajib dibagikan).</p>
         ${aktif ? `<div class="inline" style="margin-top:12px"><input readonly value="${esc(linkSert(CUR.id))}"><button class="btn" id="cps">Salin</button>
           <a class="btn wa" target="_blank" rel="noopener" href="${waLink(teksSert())}">Bagikan WA</a></div>` : ''}</div>`
     : `<div class="card"><p class="muted" style="margin:0">Data ${K.label.toLowerCase()} diisi di tab <b>${K.ikon} ${K.label}</b>. Sertifikat diunduh admin atau dikirim lewat WA berupa link pribadi masing-masing.</p></div>`}
