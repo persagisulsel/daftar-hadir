@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin • Daftar Hadir PERSAGI Sulsel</title>
+<meta name="theme-color" content="#0a1a6e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Open+Sans:wght@400;700&family=Playfair+Display:wght@400;700&family=Great+Vibes&family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="app">
+<aside class="side">
+  <div class="brand"><img class="lg" alt="Logo"><div class="org org-name"></div><div class="sub">Admin Daftar Hadir & Sertifikat</div></div>
+  <nav class="nav" id="nav"></nav>
+  <div class="foot">© <span id="yr"></span> <span class="org-name"></span></div>
+</aside>
+<div class="scrim" id="scrim"></div>
+<div class="mainc">
+  <header class="mtop"><img class="lg" alt="Logo"><div><div class="org org-name"></div><div class="sub">Admin Daftar Hadir</div></div>
+    <button class="ham" id="ham" aria-label="Menu">☰</button></header>
+  <main class="wrap wide" id="app"></main>
+</div>
+<div id="toast"></div>
+<div id="loading" class="hidden"><div class="spin"></div><p></p></div>
+
+<script src="config.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="common.js"></script>
+<script>
+const app = $('#app');
+let PW = sessionStorage.getItem('dh_pw') || '';
+let LIST = [], CUR = null, HADIR = [], PEN = [], pane;
+const TPLCACHE = {}, IMGCACHE = {};
+const BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
+const linkHadir = id => BASE + '?k=' + id;
+const linkSert = id => BASE + '?k=' + id + '&tab=sertifikat';
+const linkPenerima = (id, rid) => BASE + '?k=' + id + '&r=' + rid;
+const JSZIP_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+
+initHeader();
+$('#yr').textContent = new Date().getFullYear();
+$('#ham').onclick = () => document.body.classList.add('navopen');
+$('#scrim').onclick = () => document.body.classList.remove('navopen');
+function setNav(html) {
+  $('#nav').innerHTML = html;
+  $('#ham').style.display = html ? '' : 'none';
+  $$('#nav button').forEach(b => b.addEventListener('click', () => document.body.classList.remove('navopen')));
+}
+PW ? viewList() : viewLogin();
+
+async function A(action, data = {}) {
+  try { return await api(action, Object.assign({ pw: PW }, data)); }
+  catch (e) {
+    if (e.auth === false) { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); }
+    throw e;
+  }
+}
+async function run(text, fn) {
+  showLoading(text);
+  try { return await fn(); } catch (e) { toast(e.message, 'err'); } finally { hideLoading(); }
+}
+
+/* ================= LOGIN ================= */
+function viewLogin() {
+  setNav('');
+  app.innerHTML = `<form class="card narrow" id="lf">
+    <h2>Masuk Admin</h2><p class="muted">Khusus panitia / pengurus ${esc(CFG.ORG_NAME)}</p>
+    <label>Password<input type="password" name="pw" required autofocus></label>
+    <button class="btn primary block">Masuk</button></form>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    const pw = e.target.pw.value;
+    await run('Memeriksa…', async () => { await api('login', { pw }); PW = pw; sessionStorage.setItem('dh_pw', pw); viewList(); });
+  };
+}
+
+/* ================= DAFTAR KEGIATAN ================= */
+async function reloadList() { LIST = (await A('listKegiatan')).list; LIST.forEach(k => k.cert_config = k.cert_config || {}); }
+
+async function viewList() {
+  showLoading('Memuat kegiatan…');
+  try { await reloadList(); } catch (e) { hideLoading(); if (PW) toast(e.message, 'err'); return; }
+  hideLoading();
+  setNav(`<button class="on" id="nvAll">📋 Semua Kegiatan</button><button id="nvNew">➕ Kegiatan Baru</button>
+    <div class="lbl">Akun</div><button id="nvOut">🚪 Keluar</button>`);
+  $('#nvAll').onclick = viewList;
+  $('#nvNew').onclick = () => $('#baru').click();
+  $('#nvOut').onclick = () => $('#out').click();
+  app.innerHTML = `<div class="bar"><h2>Kegiatan</h2>
+      <div class="row" style="margin:0"><button class="btn primary" id="baru">+ Kegiatan Baru</button>
+      <button class="btn ghost sm" id="out">Keluar</button></div></div>
+    ${LIST.length ? '' : '<div class="card center muted">Belum ada kegiatan. Klik “+ Kegiatan Baru”.</div>'}
+    <div class="grid">${LIST.map(k => `
+      <div class="card kcard" data-id="${k.id}">
+        <div class="row-between"><span class="badge ${k.status === 'buka' ? 'ok' : 'off'}">${k.status === 'buka' ? 'Dibuka' : 'Ditutup'}</span><span class="code">${k.id}</span></div>
+        <h3>${esc(k.nama)}</h3>
+        <p class="muted">${esc(fmtTanggal(k.tanggal))}${k.tempat ? ' · ' + esc(k.tempat) : ''}</p>
+        <div class="stats"><span>👥 ${k.jumlah} hadir</span>${k.jumlah_penerima ? `<span>🎤 ${k.jumlah_penerima} narasumber/penerima</span>` : ''}${k.sertifikat === 'aktif' ? '<span>🎓 Aktif</span>' : ''}</div>
+      </div>`).join('')}</div>`;
+  $('#baru').onclick = () => { app.innerHTML = '<button class="link" id="back">← Semua kegiatan</button>' + formHtml(null); $('#back').onclick = viewList; bindForm(null); };
+  $('#out').onclick = () => { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); };
+  $$('.kcard').forEach(c => c.onclick = () => viewDetail(c.dataset.id, 'info'));
+}
+
+function formHtml(k) {
+  k = k || {};
+  return `<form id="kf" class="card"><h3>${k.id ? 'Ubah Data Kegiatan' : 'Kegiatan Baru'}</h3>
+    <label>Nama kegiatan <span class="req">*</span><input name="nama" required value="${esc(k.nama)}" placeholder="mis. Bincang Asik Gizi (BIZIG) series-1"></label>
+    <label>Tema <small>(opsional — bila kosong, baris “Dengan Tema” tidak dicetak)</small><input name="tema" value="${esc(k.tema)}" placeholder="mis. Winning The Case: Strategi Unggul dalam Analisis dan Presentasi Studi Kasus Gizi"></label>
+    <div class="two"><label>Tanggal kegiatan<input type="date" name="tanggal" value="${esc(String(k.tanggal || '').slice(0, 10))}"></label>
+      <label>Waktu<input name="waktu" value="${esc(k.waktu)}" placeholder="08.00 – 12.00 WITA"></label></div>
+    <div class="two"><label>JPL <small>(opsional)</small><input type="number" name="jpl" min="0" step="0.5" value="${esc(k.jpl)}" placeholder="kosongkan bila tanpa JPL"></label>
+      <label>Tanggal sertifikat <small>(opsional)</small><input type="date" name="tgl_sertifikat" value="${esc(String(k.tgl_sertifikat || '').slice(0, 10))}"></label></div>
+    <p class="hint">Tanggal sertifikat dipakai pada baris “${esc(CFG.KOTA || 'Makassar')}, …”. Bila kosong, mengikuti tanggal kegiatan.</p>
+    <label>Tempat<input name="tempat" value="${esc(k.tempat)}" placeholder="mis. Hotel ..., Makassar / Zoom Meeting"></label>
+    <label>Penyelenggara <small>(tercetak di sertifikat)</small><input name="penyelenggara" value="${esc(k.id ? k.penyelenggara : 'DPD PERSAGI Sulsel')}"></label>
+    <label>Keterangan singkat<textarea name="deskripsi" rows="2" placeholder="opsional — tampil di halaman peserta">${esc(k.deskripsi)}</textarea></label>
+    <label>Status daftar hadir<select name="status"><option value="buka">Dibuka</option><option value="tutup">Ditutup</option></select></label>
+    <fieldset style="margin-bottom:12px"><legend>Pengaturan peserta</legend>
+      <label class="cek"><input type="checkbox" id="opEval" ${opsiOf(k).evaluasi ? 'checked' : ''}>Evaluasi kegiatan <b>wajib</b> diisi sebelum tanda tangan <small>(matikan untuk rapat)</small></label>
+      <label class="cek"><input type="checkbox" id="opMail" ${opsiOf(k).email_otomatis ? 'checked' : ''}>Kirim sertifikat & link materi ke email peserta <b>otomatis</b> saat submit <small>(bila sertifikat peserta aktif)</small></label>
+    </fieldset>
+    <div class="row"><button class="btn primary">Simpan</button>
+      ${k.id ? '<button type="button" class="btn danger ghost" id="hapusK">Hapus kegiatan</button>' : ''}</div></form>`;
+}
+
+const ASPEK_BAWAAN = ['Kesesuaian materi dengan kebutuhan', 'Penyampaian narasumber', 'Ketepatan waktu pelaksanaan',
+  'Tempat / platform kegiatan', 'Pelayanan panitia', 'Kepuasan secara keseluruhan'];
+function opsiOf(k) {
+  const o = (k && k.opsi) || {};
+  return { evaluasi: o.evaluasi !== false, aspek: (o.aspek && o.aspek.length) ? o.aspek : ASPEK_BAWAAN,
+           nilai_narasumber: o.nilai_narasumber !== false, email_otomatis: o.email_otomatis !== false };
+}
+function bindForm(k) {
+  const f = $('#kf');
+  f.status.value = (k && k.status) || 'buka';
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    if (k) d.id = k.id;
+    d.opsi = Object.assign(opsiOf(k), { evaluasi: $('#opEval').checked, email_otomatis: $('#opMail').checked });
+    await run('Menyimpan…', async () => { const r = await A('saveKegiatan', { data: d }); await reloadList(); toast('Tersimpan ✓', 'ok'); viewDetail(r.id, 'info'); });
+  };
+  if (k && $('#hapusK')) $('#hapusK').onclick = async () => {
+    if (!confirm('Hapus kegiatan "' + k.nama + '" beserta seluruh daftar hadir, narasumber, dan penerima penghargaannya?\nTindakan ini tidak bisa dibatalkan.')) return;
+    await run('Menghapus…', async () => { await A('deleteKegiatan', { id: k.id }); toast('Kegiatan dihapus', 'ok'); viewList(); });
+  };
+}
+
+/* ================= DETAIL KEGIATAN ================= */
+function viewDetail(id, tab, sub) {
+  CUR = LIST.find(k => k.id === id);
+  if (!CUR) return viewList();
+  CUR.opsi = opsiOf(CUR);
+  const tabs = [['info', '🔗', 'Link & Info'], ['hadir', '👥', 'Daftar Hadir'], ['evaluasi', '📊', 'Evaluasi'], ['narasumber', '🎤', 'Narasumber'],
+                ['penghargaan', '🏅', 'Penghargaan'], ['materi', '📚', 'Materi'], ['sertifikat', '🎓', 'Sertifikat']];
+  setNav(`<button id="nvBack">← Semua kegiatan</button><div class="lbl">Kegiatan</div><div class="kg">${esc(CUR.nama)}</div>` +
+    tabs.map(t => `<button data-t="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]} ${t[2]}</button>`).join('') +
+    `<div class="lbl">Akun</div><button id="nvOut">🚪 Keluar</button>`);
+  $('#nvBack').onclick = viewList;
+  $('#nvOut').onclick = () => { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); };
+  $$('#nav [data-t]').forEach(b => b.onclick = () => viewDetail(CUR.id, b.dataset.t));
+  const t = tabs.find(x => x[0] === tab);
+  app.innerHTML = `<div class="card"><div class="row-between"><span class="badge ${CUR.status === 'buka' ? 'ok' : 'off'}">${CUR.status === 'buka' ? 'Daftar hadir dibuka' : 'Daftar hadir ditutup'}</span><span class="code">Kode: ${CUR.id}</span></div>
+      <h2 style="margin:8px 0 4px">${esc(CUR.nama)}</h2>
+      <p class="muted" style="margin:0">${esc(fmtTanggal(CUR.tanggal))}${CUR.waktu ? ' · ' + esc(CUR.waktu) : ''}${CUR.tempat ? ' · ' + esc(CUR.tempat) : ''}${CUR.jpl ? ' · ' + esc(CUR.jpl) + ' JP' : ''}</p></div>
+    <h2 style="margin:4px 0 12px;font-size:19px">${t[1]} ${t[2]}</h2>
+    <section id="pane"></section>`;
+  pane = $('#pane');
+  window.scrollTo({ top: 0 });
+  const fn = { info: pInfo, hadir: pHadir, evaluasi: pEvaluasi, narasumber: () => pPenerima('narasumber'), penghargaan: () => pPenerima('penghargaan'), materi: pMateri, sertifikat: () => pSert(sub || 'peserta') };
+  fn[tab]();
+}
+
+async function patch(changes, after) {
+  return run('Menyimpan…', async () => {
+    await A('saveKegiatan', { data: Object.assign({ id: CUR.id }, changes) });
+    Object.assign(CUR, changes);
+    toast('Tersimpan ✓', 'ok');
+    if (after) after();
+  });
+}
+
+function teksHadir() {
+  return `*DAFTAR HADIR*\n*${CUR.nama}*\n` +
+    (CUR.tanggal ? `📅 ${fmtTanggal(CUR.tanggal)}\n` : '') + (CUR.waktu ? `🕘 ${CUR.waktu}\n` : '') + (CUR.tempat ? `📍 ${CUR.tempat}\n` : '') +
+    `\nSilakan isi daftar hadir melalui link berikut:\n${linkHadir(CUR.id)}\n\nTerima kasih.`;
+}
+function teksSert() {
+  return `*SERTIFIKAT KEGIATAN*\n*${CUR.nama}*\n\nSertifikat dapat diunduh melalui link berikut:\n${linkSert(CUR.id)}\n\nMasukkan No. HP/WA yang diisi saat mengisi daftar hadir.\nTerima kasih atas partisipasinya.`;
+}
+
+/* ---------- membuat sertifikat (admin) ---------- */
+async function tplImage(tpl) {
+  if (IMGCACHE[tpl]) return IMGCACHE[tpl];
+  let src = tplSrc(tpl);
+  if (tpl.indexOf('builtin:') !== 0) {
+    if (!TPLCACHE[tpl]) TPLCACHE[tpl] = (await A('template', { tpl })).template;
+    src = TPLCACHE[tpl];
+  }
+  return IMGCACHE[tpl] = await loadImage(src);
+}
+const grupOf = kel => grupCfg((CUR.cert_config || {})[kel], kel);
+async function buatCert(kel, p, g) {
+  g = g || grupOf(kel);
+  const img = await tplImage(g.tpl);
+  return renderCert(img, g, certData(CUR, g, p));
+}
+async function unduhZip(kel, orang, namaZip) {
+  if (!orang.length) return toast('Belum ada data', 'err');
+  showLoading('Menyiapkan…');
+  try {
+    if (!window.JSZip) await loadScript(JSZIP_URL);
+    const zip = new JSZip(), g = grupOf(kel), dipakai = {};
+    for (let i = 0; i < orang.length; i++) {
+      $('#loading p').textContent = `Membuat sertifikat ${i + 1} dari ${orang.length}…`;
+      const cv = await buatCert(kel, orang[i], g);
+      let fn = safeName(orang[i].nama) || 'Sertifikat';
+      if (dipakai[fn]) fn += ' (' + (++dipakai[fn]) + ')'; else dipakai[fn] = 1;
+      zip.file(fn + '.pdf', certPdf(cv).output('blob'));
+      await new Promise(r => setTimeout(r, 0));
+    }
+    $('#loading p').textContent = 'Mengemas ZIP…';
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = namaZip + '.zip'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) { toast(e.message, 'err'); }
+  finally { hideLoading(); }
+}
+
+/* ================= TAB: LINK & INFO ================= */
+function pInfo() {
+  const L = linkHadir(CUR.id), buka = CUR.status === 'buka';
+  pane.innerHTML = `<div class="card"><h3>Link Daftar Hadir</h3>
+      <div class="inline"><input readonly value="${esc(L)}"><button class="btn" id="cp">Salin</button></div>
+      <div class="qrbox"><div id="qr"></div>
+        <div class="col"><p class="muted">Tampilkan QR ini di layar atau cetak di meja registrasi agar peserta tinggal memindai.</p>
+          <button class="btn" id="dlqr">⬇ Unduh QR (PNG)</button>
+          <a class="btn wa" target="_blank" rel="noopener" href="${waLink(teksHadir())}">Bagikan ke WhatsApp</a>
+          <button class="btn ${buka ? 'danger' : 'primary'}" id="tg">${buka ? '🔒 Tutup daftar hadir' : '🔓 Buka daftar hadir'}</button></div></div></div>
+    ${formHtml(CUR)}`;
+  new QRCode($('#qr'), { text: L, width: 190, height: 190, correctLevel: QRCode.CorrectLevel.M });
+  $('#cp').onclick = () => copyText(L);
+  $('#dlqr').onclick = unduhQr;
+  $('#tg').onclick = () => patch({ status: buka ? 'tutup' : 'buka' }, () => viewDetail(CUR.id, 'info'));
+  bindForm(CUR);
+}
+
+function unduhQr() {
+  const q = document.createElement('div');
+  new QRCode(q, { text: linkHadir(CUR.id), width: 800, height: 800, correctLevel: QRCode.CorrectLevel.M });
+  const src = q.querySelector('canvas');
+  const c = document.createElement('canvas'); c.width = 1000; c.height = 1260;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = '#0a1a6e'; x.fillRect(0, 0, 1000, 118); x.fillStyle = '#f8d018'; x.fillRect(0, 118, 1000, 8);
+  x.fillStyle = '#ffffff'; x.font = '700 46px Poppins, sans-serif'; x.textAlign = 'center';
+  x.fillText('SCAN DAFTAR HADIR', 500, 76);
+  x.drawImage(src, 100, 150, 800, 800);
+  x.fillStyle = '#141b3a'; x.font = '600 34px Poppins, sans-serif';
+  const words = CUR.nama.split(' '); let line = '', y = 1020, lines = 0;
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (x.measureText(t).width > 880 && line) { x.fillText(line, 500, y); y += 46; line = w; if (++lines === 3) break; }
+    else line = t;
+  }
+  if (lines < 3) x.fillText(line, 500, y);
+  x.fillStyle = '#646b85'; x.font = '400 26px Poppins, sans-serif';
+  x.fillText('Kode: ' + CUR.id + (CUR.tanggal ? '  ·  ' + fmtTanggal(CUR.tanggal) : ''), 500, 1225);
+  const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = 'QR Daftar Hadir - ' + safeName(CUR.nama) + '.png'; a.click();
+}
+
+/* ================= TAB: DAFTAR HADIR ================= */
+async function pHadir() {
+  pane.innerHTML = '<div class="card center muted">Memuat daftar hadir…</div>';
+  try { HADIR = (await A('listHadir', { id: CUR.id })).list; }
+  catch (e) { pane.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  CUR.jumlah = HADIR.length;
+  pane.innerHTML = `<div class="card"><div class="bar"><h3>${HADIR.length} peserta hadir</h3>
+      <div class="row" style="margin:0"><button class="btn sm" id="rf">↻ Muat ulang</button><button class="btn sm" id="pr">🖨 Cetak</button>
+      <button class="btn sm" id="xl">⬇ Excel</button><button class="btn sm" id="zp">🎓 Sertifikat (ZIP)</button><button class="btn sm primary" id="em">📧 Kirim email</button></div></div>
+    <p class="hint" style="margin:0 0 10px">📧 Email terkirim: <b>${HADIR.filter(h => String(h.email_status).indexOf('terkirim') === 0).length}</b> dari ${HADIR.length}. Tombol <b>Kirim email</b> mengirim sertifikat + link materi ke peserta yang belum terkirim.</p>
+    <input id="cari" class="search" placeholder="Cari nama / instansi / no. HP…">
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>No</th><th>Nama</th><th>Instansi</th><th>Jabatan</th><th>No. HP</th><th>Jam</th><th>TTD</th><th>Email</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`;
+  const draw = () => {
+    const q = $('#cari').value.toLowerCase();
+    const rows = HADIR.map((h, i) => ({ h, i })).filter(({ h }) => !q || [h.nama, h.instansi, h.hp, h.jabatan].join(' ').toLowerCase().includes(q));
+    $('#tb').innerHTML = rows.map(({ h, i }) => `<tr><td>${i + 1}</td>
+        <td><b>${esc(h.nama)}</b>${h.email ? '<br><small>' + esc(h.email) + '</small>' : ''}</td>
+        <td>${esc(h.instansi)}</td><td>${esc(h.jabatan)}</td><td>${esc(h.hp)}</td><td><small>${esc(fmtJam(h.waktu))}</small></td>
+        <td>${h.ttd ? `<img class="ttd" src="${esc(h.ttd)}" alt="">` : ''}</td>
+        <td>${h.email ? `<small>${esc(h.email)}</small><br>${statusPill(h.email_status)}` : '<span class="pill">tanpa email</span>'}</td>
+        <td><div class="aksi"><button class="icon" data-c="${i}" title="Unduh sertifikat">🎓</button>${h.email ? `<button class="icon" data-m="${i}" title="Kirim ulang email">✉️</button>` : ''}<button class="icon" data-d="${i}" title="Hapus">🗑</button></div></td></tr>`).join('')
+      || '<tr><td colspan="9" class="center muted">Belum ada data</td></tr>';
+    $$('#tb [data-m]').forEach(b => b.onclick = () => kirimEmail(HADIR[+b.dataset.m]));
+    $$('#tb [data-c]').forEach(b => b.onclick = () => run('Membuat sertifikat…', async () => {
+      const h = HADIR[+b.dataset.c]; certToPdf(await buatCert('peserta', { nama: h.nama }), 'Sertifikat - ' + safeName(h.nama) + '.pdf');
+    }));
+    $$('#tb [data-d]').forEach(b => b.onclick = () => hapusHadir(HADIR[+b.dataset.d]));
+  };
+  draw();
+  $('#cari').oninput = draw;
+  $('#rf').onclick = pHadir;
+  $('#pr').onclick = cetak;
+  $('#xl').onclick = excel;
+  $('#zp').onclick = () => unduhZip('peserta', HADIR.map(h => ({ nama: h.nama })), 'Sertifikat Peserta - ' + safeName(CUR.nama));
+  $('#em').onclick = () => kirimEmail(null);
+}
+
+function statusPill(st) {
+  st = String(st || '');
+  if (st.indexOf('terkirim') === 0) return `<span class="pill ok" title="${esc(st)}">✓ terkirim</span>`;
+  if (st.indexOf('gagal') === 0) return `<span class="pill err" title="${esc(st)}">✗ gagal</span>`;
+  return '<span class="pill">belum</span>';
+}
+
+async function kirimEmail(h) {
+  if (CUR.sertifikat !== 'aktif') return toast('Aktifkan dulu sertifikat peserta di menu Sertifikat', 'err');
+  const belum = HADIR.filter(x => x.email && String(x.email_status).indexOf('terkirim') !== 0).length;
+  if (!h && !belum) return toast('Semua peserta sudah dikirimi email', 'ok');
+  if (!confirm(h ? `Kirim ulang email sertifikat & materi ke ${h.nama} (${h.email})?` : `Kirim email sertifikat & link materi ke ${belum} peserta yang belum terkirim?`)) return;
+  await run(h ? 'Mengirim email…' : `Mengirim ${belum} email… (bisa ±1 detik per email)`, async () => {
+    const r = await A('kirimEmail', { id: CUR.id, hp: h ? h.hp : '' });
+    toast(`Terkirim ${r.terkirim}${r.gagal ? ', gagal ' + r.gagal : ''}${r.sisa ? ', tertunda ' + r.sisa + ' (kuota harian habis)' : ''} · sisa kuota hari ini: ${r.kuota}`, r.gagal || r.sisa ? 'err' : 'ok');
+    pHadir();
+  });
+}
+
+/* ================= TAB: EVALUASI ================= */
+async function pEvaluasi() {
+  const op = CUR.opsi;
+  pane.innerHTML = '<div class="card center muted">Memuat evaluasi…</div>';
+  let EV = [], NR = [];
+  try {
+    EV = (await A('listEvaluasi', { id: CUR.id })).list;
+    NR = (await A('listPenerima', { id: CUR.id, kelompok: 'narasumber' })).list;
+  } catch (e) { pane.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+  const nAsp = op.aspek.map(a => ({ a, v: EV.map(e => +e.nilai[a]).filter(x => x > 0) }));
+  const nNar = NR.map(n => ({ n, v: EV.map(e => +(e.narasumber || {})[n.id]).filter(x => x > 0) }));
+  const semua = avg(nAsp.flatMap(x => x.v));
+  const bar = (label, v) => `<div class="bar-row"><span>${label}</span><div class="tr"><div class="fl" style="width:${(avg(v) / 5 * 100).toFixed(1)}%"></div></div><b>${v.length ? avg(v).toFixed(2) : '–'}</b></div>`;
+  const saran = EV.filter(e => String(e.saran || '').trim());
+  pane.innerHTML = `
+    <div class="card"><div class="bar"><h3>Pengaturan evaluasi</h3>
+        <label class="switch"><input type="checkbox" id="evOn" ${op.evaluasi ? 'checked' : ''}>${op.evaluasi ? 'Wajib diisi peserta' : 'Nonaktif (mis. rapat)'}</label></div>
+      <label>Aspek yang dinilai <small>(satu aspek per baris, skala 1–5 bintang)</small>
+        <textarea id="evAsp" rows="6">${esc(op.aspek.join('\n'))}</textarea></label>
+      <label class="cek"><input type="checkbox" id="evNar" ${op.nilai_narasumber ? 'checked' : ''}>Peserta juga menilai tiap narasumber <small>(diambil dari menu Narasumber — saat ini ${NR.length} orang)</small></label>
+      <div class="row"><button class="btn primary" id="evSave">Simpan pengaturan</button>
+        <button class="btn ghost" id="evReset">Pakai aspek bawaan</button></div>
+      ${EV.length ? '<p class="hint" style="margin-top:10px">⚠️ Sudah ada jawaban. Mengubah nama aspek membuat jawaban lama untuk aspek itu tidak terbaca di rekap.</p>' : ''}</div>
+    <div class="kpis">
+      <div class="card"><div class="big-num">${EV.length}</div><small>responden</small></div>
+      <div class="card"><div class="big-num">${EV.length ? semua.toFixed(2) : '–'}</div><small>rata-rata semua aspek (maks. 5)</small></div>
+      <div class="card"><div class="big-num">${saran.length}</div><small>saran masuk</small></div>
+    </div>
+    <div class="card"><div class="bar"><h3>Rata-rata per aspek</h3><button class="btn sm primary" id="evXl" ${EV.length ? '' : 'disabled'}>⬇ Excel</button></div>
+      ${EV.length ? nAsp.map(x => bar(esc(x.a), x.v)).join('') : '<p class="muted">Belum ada jawaban evaluasi.</p>'}</div>
+    ${NR.length ? `<div class="card"><h3>Penilaian narasumber</h3>${EV.length ? nNar.map(x => bar(`${esc(x.n.nama)}<br><small>${esc(x.n.peran || 'NARASUMBER')}</small>`, x.v)).join('') : '<p class="muted">Belum ada jawaban.</p>'}</div>` : ''}
+    <div class="card"><h3>Saran & masukan</h3>${saran.length ? saran.map(e => `<div class="saran">${esc(e.saran)}<small>— ${esc(e.nama)}, ${esc(fmtWaktu(e.waktu))}</small></div>`).join('') : '<p class="muted">Belum ada saran.</p>'}</div>`;
+  const simpanOp = o => patch({ opsi: Object.assign({}, CUR.opsi, o) }, () => viewDetail(CUR.id, 'evaluasi'));
+  $('#evOn').onchange = e => simpanOp({ evaluasi: e.target.checked });
+  $('#evSave').onclick = () => {
+    const aspek = $('#evAsp').value.split('\n').map(x => x.trim()).filter(Boolean);
+    if (!aspek.length) return toast('Isi minimal satu aspek', 'err');
+    simpanOp({ aspek, nilai_narasumber: $('#evNar').checked });
+  };
+  $('#evReset').onclick = () => { $('#evAsp').value = ASPEK_BAWAAN.join('\n'); };
+  $('#evXl').onclick = () => run('Menyiapkan Excel…', async () => {
+    if (!window.XLSX) await loadScript(XLSX_URL);
+    const rows = EV.map((e, i) => {
+      const o = { 'No': i + 1, 'Waktu': e.waktu, 'Nama': e.nama, 'No. HP': e.hp };
+      op.aspek.forEach(a => o[a] = +e.nilai[a] || '');
+      NR.forEach(n => o['Narasumber: ' + n.nama] = +(e.narasumber || {})[n.id] || '');
+      o['Saran'] = e.saran || '';
+      return o;
+    });
+    const rek = op.aspek.map(a => ({ 'Aspek': a, 'Rata-rata': +avg(EV.map(e => +e.nilai[a]).filter(x => x > 0)).toFixed(2), 'n': EV.filter(e => +e.nilai[a] > 0).length }))
+      .concat(nNar.map(x => ({ 'Aspek': 'Narasumber: ' + x.n.nama, 'Rata-rata': +avg(x.v).toFixed(2), 'n': x.v.length })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rek), 'Rekap');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Jawaban');
+    XLSX.writeFile(wb, 'Evaluasi - ' + safeName(CUR.nama) + '.xlsx');
+  });
+}
+
+async function hapusHadir(h) {
+  if (!confirm('Hapus "' + h.nama + '" dari daftar hadir?')) return;
+  await run('Menghapus…', async () => { await A('deleteHadir', { id: CUR.id, hp: h.hp }); toast('Dihapus', 'ok'); pHadir(); });
+}
+
+function cetak() {
+  const logo = CFG.LOGO ? new URL(CFG.LOGO, location.href).href : '';
+  const rows = HADIR.map((h, i) => `<tr><td class="c">${i + 1}</td><td>${esc(h.nama)}</td><td>${esc(h.instansi)}</td><td>${esc(h.jabatan)}</td><td>${esc(h.hp)}</td>
+      <td class="ttd ${i % 2 ? 'r' : 'l'}"><span>${i + 1}.</span>${h.ttd ? `<img src="${esc(h.ttd)}">` : ''}</td></tr>`).join('');
+  const w = window.open('', '_blank');
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Daftar Hadir - ${esc(CUR.nama)}</title><style>
+    @page{size:A4;margin:14mm 14mm}
+    body{font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;color:#000;margin:0}
+    .kop{display:flex;align-items:center;gap:14px;border-bottom:3px double #000;padding-bottom:8px;margin-bottom:12px}
+    .kop img{height:62px}.kop .t1{font-size:14pt;font-weight:bold;text-transform:uppercase}.kop .t2{font-size:10pt}
+    h2{text-align:center;font-size:13pt;margin:4px 0 10px;letter-spacing:1px}
+    table.info{margin-bottom:8px}table.info td{padding:1px 6px 1px 0;vertical-align:top}
+    table.d{width:100%;border-collapse:collapse}table.d th,table.d td{border:1px solid #000;padding:3px 5px;font-size:9.5pt;vertical-align:middle}
+    table.d th{background:#e9e9e9}td.c{text-align:center;width:26px}
+    td.ttd{width:120px;height:36px;position:relative}td.ttd span{position:absolute;top:2px;font-size:8pt}td.ttd.l span{left:3px}td.ttd.r span{left:50%}
+    td.ttd img{max-height:34px;max-width:70px;display:block}td.ttd.l img{margin-left:14px}td.ttd.r img{margin-left:auto;margin-right:2px}
+    tr{page-break-inside:avoid}thead{display:table-header-group}
+    .tt{margin-top:26px;width:270px;margin-left:auto;text-align:center;page-break-inside:avoid}
+  </style></head><body>
+    <div class="kop">${logo ? `<img src="${logo}" onerror="this.remove()">` : ''}<div><div class="t1">${esc(CFG.ORG_NAME)}</div><div class="t2">${esc(CFG.ORG_SUB || '')}</div></div></div>
+    <h2>DAFTAR HADIR</h2>
+    <table class="info"><tr><td>Kegiatan</td><td>:</td><td><b>${esc(CUR.nama)}</b></td></tr>
+      ${CUR.tema ? `<tr><td>Tema</td><td>:</td><td>${esc(CUR.tema)}</td></tr>` : ''}
+      <tr><td>Hari/Tanggal</td><td>:</td><td>${esc(fmtTanggal(CUR.tanggal))}</td></tr>
+      ${CUR.waktu ? `<tr><td>Waktu</td><td>:</td><td>${esc(CUR.waktu)}</td></tr>` : ''}
+      <tr><td>Tempat</td><td>:</td><td>${esc(CUR.tempat)}</td></tr></table>
+    <table class="d"><thead><tr><th>No</th><th>Nama</th><th>Instansi</th><th>Jabatan/Profesi</th><th>No. HP</th><th>Tanda Tangan</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="tt">${esc(CFG.KOTA || '')}, ${esc(fmtTanggal(CUR.tanggal, false))}<br>Ketua Panitia<br><br><br><br><br>(..................................................)</div>
+  </body></html>`);
+  w.document.close();
+  setTimeout(() => { w.focus(); w.print(); }, 700);
+}
+
+async function excel() {
+  if (!HADIR.length) return toast('Belum ada data', 'err');
+  await run('Menyiapkan Excel…', async () => {
+    if (!window.XLSX) await loadScript(XLSX_URL);
+    const data = HADIR.map((h, i) => ({ 'No': i + 1, 'Waktu Hadir': h.waktu, 'Nama': h.nama, 'Instansi': h.instansi, 'Jabatan/Profesi': h.jabatan, 'No. HP': h.hp, 'Email': h.email }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws['!cols'] = [{ wch: 5 }, { wch: 20 }, { wch: 36 }, { wch: 36 }, { wch: 22 }, { wch: 16 }, { wch: 28 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Daftar Hadir');
+    XLSX.writeFile(wb, 'Daftar Hadir - ' + safeName(CUR.nama) + '.xlsx');
+  });
+}
+
+/* ================= TAB: NARASUMBER & PENGHARGAAN ================= */
+const PF = {
+  narasumber: { peranLbl: 'Peran', peranPh: 'NARASUMBER', peranList: ['NARASUMBER', 'MODERATOR', 'PEMBAHAS', 'KEYNOTE SPEAKER', 'FASILITATOR'],
+                ketLbl: 'Judul materi', ketPh: 'mis. Strategi Analisis Studi Kasus Gizi', ketCol: 'Materi' },
+  penghargaan: { peranLbl: 'Sebagai / Penghargaan', peranPh: 'mis. JUARA I LOMBA BACA PUISI', peranList: ['JUARA I', 'JUARA II', 'JUARA III', 'JUARA HARAPAN', 'PANITIA', 'PENDUKUNG KEGIATAN'],
+                 ketLbl: 'Keterangan tambahan (opsional)', ketPh: 'mis. Atas dedikasi dan kontribusinya dalam …', ketCol: 'Keterangan' }
+};
+
+function teksWaPenerima(p) {
+  return `Yth. ${p.nama},\n\nTerima kasih atas partisipasinya sebagai *${(p.peran || grupOf(p.kelompok).peran || '').trim()}* pada kegiatan *${CUR.nama}*.\n` +
+    `Sertifikat dapat diunduh melalui link berikut:\n${linkPenerima(CUR.id, p.id)}\n\nSalam,\n${CFG.ORG_NAME}`;
+}
+
+async function pPenerima(kel, edit) {
+  const K = KELOMPOK[kel], F = PF[kel];
+  pane.innerHTML = '<div class="card center muted">Memuat…</div>';
+  try { PEN = (await A('listPenerima', { id: CUR.id, kelompok: kel })).list; }
+  catch (e) { pane.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  const e = edit || {};
+  const g = grupOf(kel);
+  pane.innerHTML = `
+    <div class="card"><h3>${e.id ? 'Ubah' : 'Tambah'} ${K.label}</h3>
+      <form id="pf">
+        <label>Nama lengkap & gelar <span class="req">*</span><input name="nama" required value="${esc(e.nama)}" placeholder="Sesuai yang akan tertulis di sertifikat"></label>
+        <div class="two"><label>${F.peranLbl}<input name="peran" list="dlPeran" value="${esc(e.peran)}" placeholder="${esc(F.peranPh)}"></label>
+          <label>No. HP/WA <small>(opsional, untuk kirim WA)</small><input name="hp" type="tel" value="${esc(e.hp)}" placeholder="08xxxxxxxxxx"></label></div>
+        <datalist id="dlPeran">${F.peranList.map(x => `<option value="${x}">`).join('')}</datalist>
+        <label>${F.ketLbl}<input name="keterangan" value="${esc(e.keterangan)}" placeholder="${esc(F.ketPh)}"></label>
+        <div class="row"><button class="btn primary">${e.id ? 'Simpan Perubahan' : '+ Tambah'}</button>${e.id ? '<button type="button" class="btn ghost" id="batal">Batal</button>' : ''}</div>
+      </form>
+      <details class="el" style="margin-top:14px"><summary>Tambah banyak sekaligus <small>salin-tempel dari Excel/WA</small></summary>
+        <p class="hint" style="margin:0 0 8px">Satu orang per baris. Format: <b>Nama | ${F.peranLbl} | ${F.ketCol} | No. HP</b> — kolom selain nama boleh dikosongkan. Kolom yang dipisah TAB (tempel dari Excel) juga bisa.</p>
+        <textarea id="bulk" rows="5" class="mono" placeholder="Dr. Andi Nurul, S.Gz., M.Kes | NARASUMBER | Strategi Analisis Studi Kasus | 081234567890&#10;Rahmawati, S.Gz | MODERATOR"></textarea>
+        <div class="row" style="margin-bottom:12px"><button class="btn" id="bulkBtn">Simpan semua</button></div></details>
+    </div>
+    <div class="card"><div class="bar"><h3>${PEN.length} ${K.label.toLowerCase()}</h3>
+        <div class="row" style="margin:0"><button class="btn sm" id="atur">⚙ Atur sertifikat</button><button class="btn sm primary" id="zp">⬇ Semua (ZIP)</button></div></div>
+      <p class="hint" style="margin:0 0 10px">Nomor sertifikat ${K.label.toLowerCase()}: <b>${g.nomor ? esc(g.nomor) : '<span class="err">belum diisi</span>'}</b> · Desain: ${esc((CERT_BUILTIN.find(x => x[0] === g.tpl) || [0, 'unggahan sendiri'])[1])}</p>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>No</th><th>Nama</th><th>${F.peranLbl}</th><th>${F.ketCol}</th><th>No. HP</th><th>Sertifikat</th><th></th></tr></thead>
+      <tbody>${PEN.map((p, i) => `<tr><td>${i + 1}</td><td><b>${esc(p.nama)}</b></td><td>${esc(p.peran || g.peran)}</td><td>${esc(p.keterangan)}</td><td>${esc(p.hp)}</td>
+        <td><div class="aksi"><button class="btn" data-pdf="${i}">⬇ PDF</button>
+          ${p.hp ? `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${waNomor(p.hp)}?text=${encodeURIComponent(teksWaPenerima(p))}">WA</a>` : ''}
+          <button class="btn" data-ln="${i}" title="Salin link pribadi">🔗</button></div></td>
+        <td><div class="aksi"><button class="icon" data-ed="${i}" title="Ubah">✏️</button><button class="icon" data-del="${i}" title="Hapus">🗑</button></div></td></tr>`).join('')
+        || `<tr><td colspan="7" class="center muted">Belum ada data ${K.label.toLowerCase()}.</td></tr>`}</tbody></table></div></div>`;
+
+  $('#pf').onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target));
+    d.kelompok = kel; if (e.id) d.id = e.id;
+    await run('Menyimpan…', async () => { await A('savePenerima', { id: CUR.id, data: d }); toast('Tersimpan ✓', 'ok'); pPenerima(kel); });
+  };
+  if ($('#batal')) $('#batal').onclick = () => pPenerima(kel);
+  $('#bulkBtn').onclick = async () => {
+    const list = $('#bulk').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+      const c = l.split(l.includes('\t') ? '\t' : '|').map(x => x.trim());
+      return { kelompok: kel, nama: c[0], peran: c[1] || '', keterangan: c[2] || '', hp: c[3] || '' };
+    }).filter(x => x.nama);
+    if (!list.length) return toast('Belum ada data yang ditempel', 'err');
+    await run('Menyimpan ' + list.length + ' data…', async () => { const r = await A('savePenerima', { id: CUR.id, list }); toast(r.jumlah + ' data tersimpan ✓', 'ok'); pPenerima(kel); });
+  };
+  $('#atur').onclick = () => viewDetail(CUR.id, 'sertifikat', kel);
+  $('#zp').onclick = () => unduhZip(kel, PEN, 'Sertifikat ' + K.label + ' - ' + safeName(CUR.nama));
+  $$('[data-pdf]', pane).forEach(b => b.onclick = () => run('Membuat sertifikat…', async () => {
+    const p = PEN[+b.dataset.pdf]; certToPdf(await buatCert(kel, p), (kel === 'penghargaan' ? 'Piagam - ' : 'Sertifikat - ') + safeName(p.nama) + '.pdf');
+  }));
+  $$('[data-ln]', pane).forEach(b => b.onclick = () => copyText(linkPenerima(CUR.id, PEN[+b.dataset.ln].id)));
+  $$('[data-ed]', pane).forEach(b => b.onclick = () => { pPenerima(kel, PEN[+b.dataset.ed]); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  $$('[data-del]', pane).forEach(b => b.onclick = async () => {
+    const p = PEN[+b.dataset.del];
+    if (!confirm('Hapus "' + p.nama + '"?')) return;
+    await run('Menghapus…', async () => { await A('deletePenerima', { rid: p.id }); toast('Dihapus', 'ok'); pPenerima(kel); });
+  });
+}
+
+/* ================= TAB: MATERI ================= */
+function pMateri() {
+  pane.innerHTML = `<div class="card"><h3>Tambah Materi</h3>
+      <label>Judul materi<input id="mj" placeholder="mis. Materi 1 – Gizi Seimbang (nama narasumber)"></label>
+      <div class="seg"><label><input type="radio" name="mt" value="file" checked>Unggah file</label><label><input type="radio" name="mt" value="link">Tempel link</label></div>
+      <div id="mfile"><input type="file" id="mf" accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.mp4,.zip">
+        <small>Maks. 20 MB per file. File tersimpan di Google Drive pengelola dan bisa dibuka peserta lewat link.</small></div>
+      <div id="mlink" class="hidden"><input id="mu" placeholder="https://drive.google.com/… atau link lain"></div>
+      <div class="row"><button class="btn primary" id="mup">Simpan Materi</button></div></div>
+    <div class="card"><h3>Daftar Materi</h3><div id="ml" class="muted">Memuat…</div></div>`;
+  $$('input[name=mt]').forEach(r => r.onchange = () => {
+    const f = $('input[name=mt]:checked').value === 'file';
+    $('#mfile').classList.toggle('hidden', !f); $('#mlink').classList.toggle('hidden', f);
+  });
+  $('#mup').onclick = async () => {
+    const judul = $('#mj').value.trim(), mode = $('input[name=mt]:checked').value;
+    const data = { id: CUR.id, judul };
+    if (mode === 'file') {
+      const file = $('#mf').files[0];
+      if (!file) return toast('Pilih file terlebih dahulu', 'err');
+      if (file.size > 20 * 1048576) return toast('Ukuran file melebihi 20 MB', 'err');
+      await run('Mengunggah ' + file.name + '…', async () => {
+        Object.assign(data, { nama_file: file.name, mime: file.type, b64: await fileToB64(file) });
+        await A('uploadMateri', data); toast('Materi tersimpan ✓', 'ok'); pMateri();
+      });
+    } else {
+      const url = $('#mu').value.trim();
+      if (!url) return toast('Isi link materi', 'err');
+      data.url = url;
+      await run('Menyimpan…', async () => { await A('uploadMateri', data); toast('Materi tersimpan ✓', 'ok'); pMateri(); });
+    }
+  };
+  loadMateri();
+}
+
+async function loadMateri() {
+  try {
+    const m = (await api('info', { id: CUR.id })).materi || [];
+    $('#ml').innerHTML = m.length ? m.map(x => `<div class="mrow"><span class="mi">${mimeIcon(x.mime)}</span>
+        <div class="grow"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.judul)}</a><small>${x.mime === 'link' ? 'Tautan' : fmtSize(+x.ukuran)}</small></div>
+        <button class="icon" data-id="${x.id}" data-n="${esc(x.judul)}" title="Hapus">🗑</button></div>`).join('') : 'Belum ada materi.';
+    $$('#ml [data-id]').forEach(b => b.onclick = async () => {
+      if (!confirm('Hapus materi "' + b.dataset.n + '"?')) return;
+      await run('Menghapus…', async () => { await A('deleteMateri', { mid: b.dataset.id }); toast('Dihapus', 'ok'); loadMateri(); });
+    });
+  } catch (e) { $('#ml').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+/* ================= TAB: SERTIFIKAT (per kelompok) ================= */
+let GC = null, GK = 'peserta', PREVIMG = null;
+const getP = p => { const [a, b] = p.split('.'); return GC.layout[a][b]; };
+const setP = (p, v) => { const [a, b] = p.split('.'); GC.layout[a][b] = v; };
+const ctrl = (k, label, min, max, step) => `<label class="rng">${label} <output data-o="${k}">${getP(k)}</output><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${getP(k)}"></label>`;
+const selF = k => `<label>Jenis huruf<select data-k="${k}">${CERT_FONTS.map(f => `<option ${f === getP(k) ? 'selected' : ''}>${f}</option>`).join('')}</select></label>`;
+const colF = k => `<label>Warna<input type="color" data-k="${k}" value="${getP(k)}"></label>`;
+const chk = (k, label) => `<label class="cek"><input type="checkbox" data-k="${k}" ${getP(k) ? 'checked' : ''}>${label}</label>`;
+const elBox = ([k, label]) => `<details class="el"><summary>${label} <small>${esc(String(getP(k + '.text')).split('\n')[0])}</small></summary>
+  ${chk(k + '.show', 'Tampilkan')}
+  ${k === 'ket' ? `<label>Teks <small>(satu baris per Enter)</small><textarea rows="4" data-k="${k}.text">${esc(getP(k + '.text'))}</textarea></label>`
+               : `<label>Teks<input data-k="${k}.text" value="${esc(getP(k + '.text'))}"></label>`}
+  <div class="two">${ctrl(k + '.y', 'Atas – bawah', 0, 100, 0.1)}${ctrl(k + '.x', 'Kiri – kanan', 0, 100, 0.5)}</div>
+  <div class="two">${ctrl(k + '.size', 'Ukuran huruf', 0.5, 8, 0.05)}${k === 'ket' ? ctrl('ket.wrap', 'Lebar baris (%)', 30, 95, 1) : '<span></span>'}</div>
+  <div class="two">${selF(k + '.font')}${colF(k + '.color')}</div>
+  ${chk(k + '.bold', 'Huruf tebal')} ${chk(k + '.upper', 'HURUF KAPITAL SEMUA')}</details>`;
+
+async function contohOrang(kel) {
+  if (kel === 'peserta') return { nama: 'A. Na’ilah Ramadhani' };
+  try {
+    const l = (await A('listPenerima', { id: CUR.id, kelompok: kel })).list;
+    if (l.length) return l[0];
+  } catch (e) {}
+  return kel === 'narasumber'
+    ? { nama: 'Dr. Andi Nurul Fadillah, S.Gz., M.Kes.', peran: 'NARASUMBER', keterangan: 'Strategi Unggul dalam Analisis Studi Kasus Gizi' }
+    : { nama: 'Rahmawati, S.Gz.', peran: 'JUARA I LOMBA BACA PUISI', keterangan: '' };
+}
+
+async function pSert(kel) {
+  GK = kel = kel || 'peserta';
+  GC = grupOf(kel);
+  PREVIMG = null;
+  const K = KELOMPOK[kel];
+  const aktif = CUR.sertifikat === 'aktif';
+  const isCustom = GC.tpl.indexOf('builtin:') !== 0;
+  const contoh = await contohOrang(kel);
+  pane.innerHTML = `
+    <div class="subtabs">${Object.entries(KELOMPOK).map(([k, v]) => `<button data-g="${k}" class="${k === kel ? 'on' : ''}">${v.ikon} Sertifikat ${v.label}</button>`).join('')}</div>
+    ${kel === 'peserta' ? `<div class="card"><div class="bar"><h3>Sertifikat peserta (opsional)</h3>
+        <label class="switch"><input type="checkbox" id="sa" ${aktif ? 'checked' : ''}>${aktif ? 'Aktif' : 'Nonaktif'}</label></div>
+        <p class="muted" style="margin:0">Bila aktif, peserta yang sudah mengisi daftar hadir bisa mengunduh sertifikatnya sendiri dengan memasukkan No. HP.</p>
+        ${aktif ? `<div class="inline" style="margin-top:12px"><input readonly value="${esc(linkSert(CUR.id))}"><button class="btn" id="cps">Salin</button>
+          <a class="btn wa" target="_blank" rel="noopener" href="${waLink(teksSert())}">Bagikan WA</a></div>` : ''}</div>`
+    : `<div class="card"><p class="muted" style="margin:0">Data ${K.label.toLowerCase()} diisi di tab <b>${K.ikon} ${K.label}</b>. Sertifikat diunduh admin atau dikirim lewat WA berupa link pribadi masing-masing.</p></div>`}
+    <div class="card"><h3>1. Desain, nomor & JPL — ${K.label}</h3>
+      <label>Desain<select id="dsn">
+        ${CERT_BUILTIN.map(([v, l]) => `<option value="${v}" ${GC.tpl === v ? 'selected' : ''}>${l}</option>`).join('')}
+        <option value="custom" ${isCustom ? 'selected' : ''}>Unggah desain sendiri…</option></select></label>
+      <div id="upl" class="${isCustom ? '' : 'hidden'}">
+        <label>${isCustom ? 'Ganti file desain' : 'File desain (JPG/PNG)'}<input type="file" id="tf" accept="image/jpeg,image/png"></label>
+        <p class="hint">Desain sudah lengkap logo, judul, tanda tangan & stempel, dengan bagian tengah dikosongkan.</p></div>
+      <label>Nomor sertifikat ${K.label.toLowerCase()} <small>(satu nomor untuk semua ${K.label.toLowerCase()} di kegiatan ini)</small>
+        <input id="nomor" value="${esc(GC.nomor)}" placeholder="mis. 018/DPD-PERSAGI-SULSEL/IX/2026"></label>
+      <div class="two">
+        <label>JPL khusus ${K.label.toLowerCase()} <small>(opsional)</small><input id="jpl" type="number" min="0" step="0.5" value="${esc(GC.jpl)}" placeholder="${CUR.jpl ? 'ikut JPL kegiatan: ' + esc(CUR.jpl) : 'tanpa JPL'}"></label>
+        <label>Peran bawaan <small>(bila peran perorangan kosong)</small><input id="peranDef" value="${esc(GC.peran)}" placeholder="${esc(K.peran || 'mis. PENERIMA PENGHARGAAN')}"></label></div>
+      <p class="hint">JPL tercetak “(2 JP)” di akhir keterangan. Kosongkan JPL kegiatan & JPL khusus bila kegiatan tanpa JPL — tanda kurungnya ikut hilang.</p></div>
+    <div class="card"><h3>2. Pratinjau & tata letak</h3>
+      <label>Nama contoh<input id="contoh" value="${esc(contoh.nama)}"></label>
+      <div class="prev" id="pv">Memuat desain…</div>
+      <p class="hint">Kode otomatis: <span class="code">{nama}</span> <span class="code">{peran}</span> <span class="code">{nomor}</span> <span class="code">{kegiatan}</span> <span class="code">{tema}</span> <span class="code">{materi}</span> <span class="code">{keterangan}</span> <span class="code">{penyelenggara}</span> <span class="code">{tanggal}</span> <span class="code">{tanggal_sertifikat}</span> <span class="code">{kota}</span> <span class="code">{jp}</span>. Baris yang kodenya kosong otomatis tidak dicetak.</p>
+      ${CERT_EL.map(elBox).join('')}
+      <div class="row"><button class="btn primary" id="sv">Simpan Pengaturan ${K.label}</button><button class="btn" id="uji">Uji unduh PDF</button><button class="btn ghost" id="rst">Kembalikan tata letak bawaan</button></div></div>`;
+
+  let tmr;
+  const sched = () => { clearTimeout(tmr); tmr = setTimeout(drawPrev, 60); };
+  const contohData = () => Object.assign({}, contoh, { nama: $('#contoh').value || 'Nama Lengkap' });
+  async function drawPrev() {
+    if (!PREVIMG || !$('#pv')) return;
+    GC.nomor = $('#nomor').value.trim(); GC.jpl = $('#jpl').value.trim(); GC.peran = $('#peranDef').value.trim();
+    const cv = await renderCert(PREVIMG, GC, certData(CUR, GC, contohData()));
+    const pv = $('#pv'); pv.innerHTML = ''; pv.appendChild(cv);
+  }
+  async function setPrev(tpl) {
+    const img = await tplImage(tpl);
+    const s = Math.min(1, 1400 / img.naturalWidth);
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    PREVIMG = c; drawPrev();
+  }
+  const simpan = (extra, after) => {
+    GC.nomor = $('#nomor').value.trim(); GC.jpl = $('#jpl').value.trim(); GC.peran = $('#peranDef').value.trim();
+    const cc = Object.assign({}, CUR.cert_config || {});
+    cc[kel] = { tpl: GC.tpl, nomor: GC.nomor, jpl: GC.jpl, peran: GC.peran, layout: GC.layout };
+    return patch(Object.assign({ cert_config: cc }, extra || {}), after);
+  };
+
+  $$('.subtabs button').forEach(b => b.onclick = () => viewDetail(CUR.id, 'sertifikat', b.dataset.g));
+  $$('[data-k]', pane).forEach(el => el.oninput = () => {
+    const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? parseFloat(el.value) : el.value;
+    setP(el.dataset.k, v);
+    const o = $(`[data-o="${el.dataset.k}"]`, pane); if (o) o.textContent = v;
+    sched();
+  });
+  ['#nomor', '#jpl', '#peranDef', '#contoh'].forEach(s => $(s).oninput = sched);
+  if ($('#cps')) $('#cps').onclick = () => copyText(linkSert(CUR.id));
+  if ($('#sa')) $('#sa').onchange = e => simpan({ sertifikat: e.target.checked ? 'aktif' : 'nonaktif' }, () => pSert(kel));
+  $('#dsn').onchange = async e => {
+    const v = e.target.value;
+    if (v === 'custom') { $('#upl').classList.remove('hidden'); return; }
+    $('#upl').classList.add('hidden');
+    GC.tpl = v; await setPrev(v);
+  };
+  $('#tf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    await run('Mengunggah desain…', async () => {
+      const dataUrl = await compressImage(f, 3300, 0.88);
+      const r = await A('uploadTemplate', { id: CUR.id, kelompok: kel, b64: dataUrl.split(',')[1], mime: 'image/jpeg', lama: GC.tpl });
+      TPLCACHE[r.tpl] = dataUrl; GC.tpl = r.tpl;
+      await setPrev(r.tpl);
+      toast('Desain terunggah — klik Simpan Pengaturan', 'ok');
+    });
+  };
+  $('#sv').onclick = () => simpan(null, () => pSert(kel));
+  $('#rst').onclick = () => { if (confirm('Kembalikan posisi & teks ke bawaan?')) { GC.layout = layoutDefault(kel); const t = GC.tpl, n = $('#nomor').value, j = $('#jpl').value, pr = $('#peranDef').value; pSertRefresh(t, n, j, pr); } };
+  function pSertRefresh(t, n, j, pr) {
+    const keep = GC;
+    const cc = Object.assign({}, CUR.cert_config); cc[kel] = { tpl: t, nomor: n, jpl: j, peran: pr, layout: keep.layout };
+    CUR.cert_config = cc; pSert(kel);
+  }
+  $('#uji').onclick = () => run('Membuat PDF…', async () => {
+    GC.nomor = $('#nomor').value.trim(); GC.jpl = $('#jpl').value.trim(); GC.peran = $('#peranDef').value.trim();
+    const img = await tplImage(GC.tpl);
+    certToPdf(await renderCert(img, GC, certData(CUR, GC, contohData())), 'Uji Sertifikat ' + K.label + ' - ' + safeName(CUR.nama) + '.pdf');
+  });
+
+  try { await setPrev(GC.tpl); } catch (e) { $('#pv').textContent = e.message; }
+}
+
+async function compressImage(file, maxW, q) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const s = Math.min(1, maxW / img.naturalWidth);
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } finally { URL.revokeObjectURL(url); }
+}
+</script>
+</body>
+</html>
