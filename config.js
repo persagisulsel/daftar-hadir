@@ -3,6 +3,9 @@ window.APP_CONFIG = {
   // URL Web App Apps Script (akhiran /exec)
   API_URL: 'https://script.google.com/macros/s/AKfycbwXPwVU5o8gEDMX4YoO3B6D-RPWUVb1ULLnALKky2LiFlnSee6D2wLUN8h-WJMjCQ6j/exec',
 
+  // Portal SSO (login sekali di portal, langsung masuk ke admin daftar hadir)
+  PORTAL_URL: 'https://persagisulsel.github.io/e-office/',
+
   // Identitas organisasi (tampil di header & kop cetak daftar hadir)
   ORG_NAME: 'DPD PERSAGI Sulawesi Selatan',
   ORG_SUB: 'Persatuan Ahli Gizi Indonesia',

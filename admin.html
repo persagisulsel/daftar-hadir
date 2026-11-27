@@ -34,6 +34,9 @@
 <script>
 const app = $('#app');
 let PW = sessionStorage.getItem('dh_pw') || '';
+// --- SSO portal: pakai token login portal bila ada ---
+function ssoPortal() { try { const o = JSON.parse(localStorage.getItem('persagi_sso') || 'null'); return o && o.exp > Date.now() ? o : null; } catch (e) { return null; } }
+if (!PW && !sessionStorage.getItem('dh_tanpa_sso')) { const s = ssoPortal(); if (s) PW = 'sso:' + s.token; }
 let LIST = [], CUR = null, HADIR = [], PEN = [], pane;
 const TPLCACHE = {}, IMGCACHE = {};
 const BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
@@ -57,7 +60,7 @@ PW ? viewList() : viewLogin();
 async function A(action, data = {}) {
   try { return await api(action, Object.assign({ pw: PW }, data)); }
   catch (e) {
-    if (e.auth === false) { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); }
+    if (e.auth === false) { sessionStorage.removeItem('dh_pw'); if (String(PW).indexOf('sso:') === 0) sessionStorage.setItem('dh_tanpa_sso', '1'); PW = ''; viewLogin(); }
     throw e;
   }
 }
@@ -72,7 +75,9 @@ function viewLogin() {
   app.innerHTML = `<form class="card narrow" id="lf">
     <h2>Masuk Admin</h2><p class="muted">Khusus panitia / pengurus ${esc(CFG.ORG_NAME)}</p>
     <label>Password<input type="password" name="pw" required autofocus></label>
-    <button class="btn primary block">Masuk</button></form>`;
+    <button class="btn primary block">Masuk</button>
+    ${CFG.PORTAL_URL ? `<p class="muted" style="text-align:center;margin:14px 0 0">atau</p><a class="btn ghost block" style="margin-top:10px" href="${CFG.PORTAL_URL}#/login?next=${encodeURIComponent(location.href)}" id="viaPortal">Masuk lewat Portal PERSAGI Sulsel</a>` : ''}</form>`;
+  const vp = $('#viaPortal'); if (vp) vp.onclick = () => sessionStorage.removeItem('dh_tanpa_sso');
   $('#lf').onsubmit = async e => {
     e.preventDefault();
     const pw = e.target.pw.value;
@@ -104,7 +109,7 @@ async function viewList() {
         <div class="stats"><span>👥 ${k.jumlah} hadir</span>${k.jumlah_penerima ? `<span>🎤 ${k.jumlah_penerima} narasumber/penerima</span>` : ''}${k.sertifikat === 'aktif' ? '<span>🎓 Aktif</span>' : ''}</div>
       </div>`).join('')}</div>`;
   $('#baru').onclick = () => { app.innerHTML = '<button class="link" id="back">← Semua kegiatan</button>' + formHtml(null); $('#back').onclick = viewList; bindForm(null); };
-  $('#out').onclick = () => { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); };
+  $('#out').onclick = () => { sessionStorage.removeItem('dh_pw'); sessionStorage.setItem('dh_tanpa_sso', '1'); PW = ''; viewLogin(); };
   $$('.kcard').forEach(c => c.onclick = () => viewDetail(c.dataset.id, 'info'));
 }
 
@@ -222,7 +227,7 @@ function viewDetail(id, tab, sub) {
     tabs.map(t => `<button data-t="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]} ${t[2]}</button>`).join('') +
     `<div class="lbl">Akun</div><button id="nvOut">🚪 Keluar</button>`);
   $('#nvBack').onclick = viewList;
-  $('#nvOut').onclick = () => { sessionStorage.removeItem('dh_pw'); PW = ''; viewLogin(); };
+  $('#nvOut').onclick = () => { sessionStorage.removeItem('dh_pw'); sessionStorage.setItem('dh_tanpa_sso', '1'); PW = ''; viewLogin(); };
   $$('#nav [data-t]').forEach(b => b.onclick = () => viewDetail(CUR.id, b.dataset.t));
   const t = tabs.find(x => x[0] === tab);
   app.innerHTML = `<div class="card"><div class="row-between"><span class="badge ${CUR.status === 'buka' ? 'ok' : 'off'}">${CUR.status === 'buka' ? 'Daftar hadir dibuka' : 'Daftar hadir ditutup'}</span><span class="code">Kode: ${CUR.id}</span></div>
